@@ -194,9 +194,12 @@ def build_invoice(
 		if reasons:
 			si.remarks = f"{si.remarks}\n{_('Bill discount')}: {reasons}"
 	si.calculate_taxes_and_totals()
-	if frappe.local.site == "carcupid.sanvidhierp.in" and source.doctype == "Counter Cash Memo":
-		if si.meta.has_field("custom_narration"):
-			si.custom_narration = (source.get("remarks") or "").strip()[:1000]
+	if (
+    frappe.local.site == "carcupid.sanvidhierp.in"
+    and source.doctype == "Counter Cash Memo"
+    and si.meta.has_field("custom_narration")
+):
+    si.custom_narration = (source.get("remarks") or "").strip()[:1000]
 	return si
 
 
@@ -206,7 +209,10 @@ def _apply_taxes(si, company_row):
         or si.company != "KASHMIR AUTOCYCLES"
         or (company_row and company_row.get("taxes_and_charges"))
     ):
-        from erpnext.controllers.accounts_controller import get_default_taxes_and_charges, get_taxes_and_charges
+        from erpnext.controllers.accounts_controller import (
+        	get_default_taxes_and_charges,
+        	get_taxes_and_charges,
+        )
 
         template = company_row.taxes_and_charges
         if template:
@@ -222,11 +228,11 @@ def _apply_taxes(si, company_row):
                     si.append("taxes", tax)
         return
 
-    from india_compliance.gst_india.overrides.transaction import (
-        get_gst_details,
-        is_indian_registered_company,
-    )
     from erpnext.stock.get_item_details import get_item_details
+    from india_compliance.gst_india.overrides.transaction import (
+    	get_gst_details,
+    	is_indian_registered_company,
+    )
 
     if si.company_address:
         si.company_gstin = frappe.db.get_value(
