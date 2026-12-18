@@ -1,3 +1,19 @@
+
+if (
+    window.location.hostname === "carcupid.sanvidhierp.in" &&
+    !document.getElementById("carcupid-hide-payment-ref-style")
+) {
+    const style = document.createElement("style");
+    style.id = "carcupid-hide-payment-ref-style";
+    style.textContent = `
+        input[placeholder="Txn / UTR ref"] {
+            display: none !important;
+        }
+    `;
+    document.head.appendChild(style);
+}
+
+
 // Car Cupid POS — counter sale, job cards, stores, cash drawer and billing recovery.
 // All prices, taxes, company routing and permissions are decided on the server; this page only
 // collects input, shows what the server returns and keeps an unsent sale safe in localStorage.
@@ -178,7 +194,7 @@ class CarCupidPOS {
 	render_session_pill() {
 		const open = !!this.boot.open_session;
 		const $s = this.$root.find(".ccp-session").toggleClass("open", open);
-		$s.find(".txt").text(open ? __("Counter open · {0}", [this.boot.open_session]) : __("Counter closed — open to take payments"));
+		$s.find(".txt").text(open ? __("Counter open · {0}", [this.boot.open_session]) : (window.location.hostname === "carcupid.sanvidhierp.in" ? __("Billing enabled — cash drawer optional") : __("Counter closed — open to take payments")));
 	}
 
 	go(tab) {
@@ -494,7 +510,7 @@ class CarCupidPOS {
 				return { co, amt: gross_c - disc_of(c), gross: gross_c, disc: disc_of(c) };
 			})
 			.filter((x) => x.amt > 0);
-		const no_session = !this.boot.open_session;
+		const no_session = window.location.hostname !== "carcupid.sanvidhierp.in" && !this.boot.open_session;
 		const need_vehicle = this.boot.vehicle_required_for_pos && !this.sale.vehicle;
 		const can_pay = this.sale.items.length && this.sale.customer && !no_session && !need_vehicle && this.boot.can.bill;
 		let hint = "";
@@ -773,10 +789,10 @@ class CarCupidPOS {
 		} catch (e) {
 			return;
 		}
-		this.payment_dialog(preview, async (payments, request_key, allow_credit) => {
+		this.payment_dialog({...preview, enable_narration: true}, async (payments, request_key, allow_credit, narration) => {
 			const res = await this.call(
 				"car_cupid_service.api.pos.checkout_cash_memo",
-				{ data: this.memo_payload(), payments, request_key, allow_credit: allow_credit ? 1 : 0 },
+				{ data: {...this.memo_payload(), remarks: narration}, payments, request_key, allow_credit: allow_credit ? 1 : 0 },
 				true
 			);
 			this.sale = this.new_sale();
@@ -805,13 +821,15 @@ class CarCupidPOS {
 		const $w = d.fields_dict.body.$wrapper.addClass("ccp ccp-pay");
 
 		const render = () => {
-			const paid = Object.values(state).reduce((a, s) => a + flt(s.amount), 0);
+            const unpaid = window.location.hostname === "carcupid.sanvidhierp.in" && $w.find(".ccp-credit").is(":checked");
+            const paid = Object.values(state).reduce((a, s) => a + flt(s.amount), 0);
 			const cash_paid = flt((state[cash] || {}).amount);
 			const diff = flt(paid - total, 2);
 			const non_cash_over = diff > 0 && diff > cash_paid + 0.005;
-			const missing_ref = modes.some((m) => m.type === "Bank" && flt(state[m.name].amount) > 0 && !state[m.name].ref.trim());
+			const missing_ref = window.location.hostname !== "carcupid.sanvidhierp.in" && modes.some((m) => m.type === "Bank" && flt(state[m.name].amount) > 0 && !state[m.name].ref.trim());
 			let status;
-			if (diff < -0.5) status = `<div class="status short"><span>${__("Still to collect")}</span><span>${this.money(-diff)}</span></div>`;
+			if (unpaid) status = `<div class="status short"><span>${__("Unpaid — outstanding amount")}</span><span>${this.money(total)}</span></div>`;
+            else if (diff < -0.5) status = `<div class="status short"><span>${__("Still to collect")}</span><span>${this.money(-diff)}</span></div>`;
 			else if (non_cash_over) status = `<div class="status short"><span>${__("Card / UPI more than the bill")}</span><span>${this.money(diff)}</span></div>`;
 			else if (diff > 0.005) status = `<div class="status ok"><span>${__("Give change")}</span><span>${this.money(diff)}</span></div>`;
 			else status = `<div class="status ok"><span>${__("Exact amount")}</span><span>✓</span></div>`;
@@ -838,11 +856,19 @@ class CarCupidPOS {
 				.map(
 					(m) => `<div class="mode"><label>${this.esc(m.name)}</label>
 					<input class="ccp-input" data-m="${this.esc(m.name)}" data-k="amount" inputmode="decimal" value="${flt(state[m.name].amount) || ""}">
-					${m.type === "Bank" ? `<input class="ccp-input" style="margin-top:6px" data-m="${this.esc(m.name)}" data-k="ref" placeholder="${__("Txn / UTR ref")}">` : ""}
+					${window.location.hostname !== "carcupid.sanvidhierp.in" && m.type === "Bank" ? `<input class="ccp-input" style="margin-top:6px" data-m="${this.esc(m.name)}" data-k="ref" placeholder="${__("Txn / UTR ref")}">` : ""}
 					</div>`
 				)
 				.join("")}</div>
-			${this.boot.allow_credit_sale && this.boot.is_supervisor ? `<label class="ccp-row" style="margin-top:10px"><input type="checkbox" class="ccp-credit"> ${__("Bill the unpaid balance on credit")}</label>` : ""}
+			${preview.enable_narration && window.location.hostname === "carcupid.sanvidhierp.in" ? `
+<div style="margin-top:12px;margin-bottom:10px">
+    <label for="ccp-narration" style="font-weight:600">${__("Narration")}</label>
+    <textarea id="ccp-narration" class="ccp-input ccp-narration"
+        placeholder="${__("Enter narration (optional)")}"
+        rows="2" maxlength="1000"
+        style="width:100%;height:65px;resize:vertical;margin-top:5px"></textarea>
+</div>` : ""}
+${this.boot.allow_credit_sale && this.boot.is_supervisor ? `<label class="ccp-row" style="margin-top:10px"><input type="checkbox" class="ccp-credit"> ${window.location.hostname === "carcupid.sanvidhierp.in" ? __("Bill as unpaid (Credit sale)") : __("Bill the unpaid balance on credit")}</label>` : ""}
 			<div class="ccp-status"></div>`);
 
 		$w.find("[data-m]").on("input", (e) => {
@@ -850,9 +876,25 @@ class CarCupidPOS {
 			state[$i.data("m")][$i.data("k")] = $i.data("k") === "amount" ? flt($i.val()) : $i.val();
 			render();
 		});
-		$w.find(".ccp-credit").on("change", render);
+		$w.find(".ccp-credit").on("change", () => {
+            if (window.location.hostname === "carcupid.sanvidhierp.in") {
+                const unpaid = $w.find(".ccp-credit").is(":checked");
+
+                if (unpaid) {
+                    Object.values(state).forEach((s) => {
+                        s.amount = 0;
+                        s.ref = "";
+                    });
+                    $w.find("[data-m]").val("");
+                }
+
+                $w.find("[data-m], [data-q]").prop("disabled", unpaid);
+            }
+            render();
+        });
 		$w.find("[data-q]").on("click", (e) => {
-			const q = $(e.currentTarget).data("q");
+			if (window.location.hostname === "carcupid.sanvidhierp.in" && $w.find(".ccp-credit").is(":checked")) return;
+            const q = $(e.currentTarget).data("q");
 			const other = Object.entries(state).filter(([k]) => k !== cash).reduce((a, [, s]) => a + flt(s.amount), 0);
 			const due = Math.max(total - other, 0);
 			if (!state[cash]) return;
@@ -868,11 +910,12 @@ class CarCupidPOS {
 			if (busy) return;
 			busy = true;
 			d.get_primary_btn().prop("disabled", true);
-			const payments = Object.entries(state)
+			const unpaid = window.location.hostname === "carcupid.sanvidhierp.in" && $w.find(".ccp-credit").is(":checked");
+            const payments = unpaid ? [] : Object.entries(state)
 				.filter(([, s]) => flt(s.amount) > 0)
 				.map(([m, s]) => ({ mode_of_payment: m, amount: flt(s.amount), reference_no: s.ref }));
 			try {
-				const res = await submit(payments, request_key, $w.find(".ccp-credit").is(":checked"));
+				const res = await submit(payments, request_key, $w.find(".ccp-credit").is(":checked"), String($w.find(".ccp-narration").val() || "").trim());
 				d.hide();
 				this.show_result(res);
 			} catch (e) {
@@ -1250,7 +1293,7 @@ class CarCupidPOS {
 			});
 			return;
 		}
-		if (!this.boot.open_session) {
+		if (window.location.hostname !== "carcupid.sanvidhierp.in" && !this.boot.open_session) {
 			frappe.msgprint(__("Open the cash drawer first (Cash drawer tab) so the payment is counted in today's session."));
 			return;
 		}
