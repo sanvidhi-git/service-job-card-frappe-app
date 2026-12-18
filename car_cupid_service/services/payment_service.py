@@ -34,7 +34,7 @@ def clean_payments(payments) -> list[dict]:
 		if p.mode_of_payment not in types:
 			frappe.throw(_("Mode of payment {0} is not enabled").format(p.mode_of_payment))
 		ref = (p.reference_no or "").strip()
-		if types[p.mode_of_payment] == "Bank" and not ref:
+		if frappe.local.site != "carcupid.sanvidhierp.in" and types[p.mode_of_payment] == "Bank" and not ref:
 			frappe.throw(
 				_("Enter the transaction / UTR reference for the {0} payment.").format(p.mode_of_payment),
 				title=_("Reference Required"),
@@ -53,6 +53,12 @@ def clean_payments(payments) -> list[dict]:
 
 def validate_payment_cover(payments: list[dict], total: float, allow_credit: bool = False) -> float:
 	"""Validate tendered vs bill; returns cash change due back to the customer."""
+	if frappe.local.site == "carcupid.sanvidhierp.in" and allow_credit:
+		if not cint(get_settings().allow_credit_sale) or not is_supervisor():
+			frappe.throw(_("You are not authorised to bill on credit."))
+		if payments:
+			frappe.throw(_("An unpaid credit bill cannot include collected payments."), title=_("Unpaid Bill"))
+		return 0.0
 	types = _mode_types()
 	paid = sum(flt(p["amount"]) for p in payments)
 	cash = sum(flt(p["amount"]) for p in payments if types.get(p["mode_of_payment"]) == "Cash")
@@ -89,7 +95,7 @@ def validate_mode_accounts(payments: list[dict], companies: list[str]):
 
 	missing = []
 	for p in payments:
-		for company in companies:
+		for company in ([owner] if (owner := _restricted_payment_company(p["mode_of_payment"])) else companies):
 			try:
 				acc = get_bank_cash_account(p["mode_of_payment"], company)
 				if not (acc and acc.get("account")):
@@ -125,6 +131,9 @@ def usable_modes(companies: list[str]) -> list[dict]:
 		have.setdefault(a.parent, set()).add(a.company)
 	cash = get_settings().cash_mode_of_payment
 	out = [m for m in modes if have.get(m.name, set()) >= set(companies)]
+	if frappe.local.site == "carcupid.sanvidhierp.in":
+		names = {"Cash", "Card KA", "Cheque", "NEFT", "UPI KA", "CARD CC", "UPI CC", "CARD SE", "UPI SE"}
+		out = [m for m in modes if m.name in names]
 	order = {"Cash": 0, "Bank": 1, "General": 2, "Phone": 1}
 	out.sort(key=lambda m: (0 if m.name == cash else 1, order.get(m.type, 3), m.name))
 	return out
@@ -151,7 +160,7 @@ def resolve_session(source, payments: list[dict]) -> str | None:
 
 
 # ----------------------------------------------------------------------------- allocation
-def _distribute(pool: list[dict], targets: list[dict], policy: str) -> list[dict]:
+def _distribute_original(pool: list[dict], targets: list[dict], policy: str) -> list[dict]:
 	"""pool: [{mode_of_payment, reference_no, amount}], targets: [{sales_invoice, company, need}]"""
 	allocations = []
 	total_pool = sum(p["amount"] for p in pool)
@@ -334,3 +343,69 @@ def post_payment_entry(batch, alloc) -> str:
 	pe.insert()
 	pe.submit()
 	return pe.name
+
+
+def _restricted_payment_company(mode):
+    if frappe.local.site != "carcupid.sanvidhierp.in":
+        return None
+    return {
+        "CARD CC": "CAR CUPID",
+        "UPI CC": "CAR CUPID",
+        "CARD SE": "SAMAIRA ENTERPRISES",
+        "UPI SE": "SAMAIRA ENTERPRISES",
+    }.get(mode)
+
+
+def validate_company_payment_limits(payments, totals):
+    amounts = {}
+    for payment in payments:
+        company = _restricted_payment_company(payment["mode_of_payment"])
+        if company:
+            amounts[company] = amounts.get(company, 0) + flt(payment["amount"])
+
+    for company, amount in amounts.items():
+        if amount > flt(totals.get(company)) + 0.005:
+            frappe.throw(
+                _("Payment for {0} exceeds its invoice total.").format(company),
+                title=_("Company Payment Limit"),
+            )
+
+
+
+def _distribute(pool, targets, policy):
+    restricted = [
+        p for p in pool
+        if _restricted_payment_company(p["mode_of_payment"])
+    ]
+    if not restricted:
+        return _distribute_original(pool, targets, policy)
+
+    remaining = [dict(t) for t in targets]
+    allocations = []
+
+    for payment in restricted:
+        owner = _restricted_payment_company(payment["mode_of_payment"])
+        available = flt(payment["amount"], 2)
+
+        for target in remaining:
+            if target["company"] != owner:
+                continue
+            take = flt(min(available, target["need"]), 2)
+            if take <= 0:
+                continue
+            allocations.append({
+                **target,
+                "mode_of_payment": payment["mode_of_payment"],
+                "reference_no": payment.get("reference_no"),
+                "amount": take,
+            })
+            target["need"] = flt(target["need"] - take, 2)
+            available = flt(available - take, 2)
+
+    common = [
+        p for p in pool
+        if not _restricted_payment_company(p["mode_of_payment"])
+    ]
+    remaining = [t for t in remaining if t["need"] > 0.005]
+    allocations.extend(_distribute_original(common, remaining, policy))
+    return allocations

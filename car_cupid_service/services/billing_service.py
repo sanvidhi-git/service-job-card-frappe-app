@@ -194,24 +194,100 @@ def build_invoice(
 		if reasons:
 			si.remarks = f"{si.remarks}\n{_('Bill discount')}: {reasons}"
 	si.calculate_taxes_and_totals()
+	if frappe.local.site == "carcupid.sanvidhierp.in" and source.doctype == "Counter Cash Memo":
+		if si.meta.has_field("custom_narration"):
+			si.custom_narration = (source.get("remarks") or "").strip()[:1000]
 	return si
 
 
 def _apply_taxes(si, company_row):
-	from erpnext.controllers.accounts_controller import get_default_taxes_and_charges, get_taxes_and_charges
+    if (
+        frappe.local.site != "carcupid.sanvidhierp.in"
+        or si.company != "KASHMIR AUTOCYCLES"
+        or (company_row and company_row.get("taxes_and_charges"))
+    ):
+        from erpnext.controllers.accounts_controller import get_default_taxes_and_charges, get_taxes_and_charges
 
-	template = company_row.taxes_and_charges
-	if template:
-		si.taxes_and_charges = template
-		si.set("taxes", [])
-		for tax in get_taxes_and_charges("Sales Taxes and Charges Template", template) or []:
-			si.append("taxes", tax)
-	elif not si.get("taxes"):
-		defaults = get_default_taxes_and_charges("Sales Taxes and Charges Template", company=si.company) or {}
-		if defaults.get("taxes_and_charges"):
-			si.taxes_and_charges = defaults["taxes_and_charges"]
-			for tax in defaults.get("taxes") or []:
-				si.append("taxes", tax)
+        template = company_row.taxes_and_charges
+        if template:
+            si.taxes_and_charges = template
+            si.set("taxes", [])
+            for tax in get_taxes_and_charges("Sales Taxes and Charges Template", template) or []:
+                si.append("taxes", tax)
+        elif not si.get("taxes"):
+            defaults = get_default_taxes_and_charges("Sales Taxes and Charges Template", company=si.company) or {}
+            if defaults.get("taxes_and_charges"):
+                si.taxes_and_charges = defaults["taxes_and_charges"]
+                for tax in defaults.get("taxes") or []:
+                    si.append("taxes", tax)
+        return
+
+    from india_compliance.gst_india.overrides.transaction import (
+        get_gst_details,
+        is_indian_registered_company,
+    )
+    from erpnext.stock.get_item_details import get_item_details
+
+    if si.company_address:
+        si.company_gstin = frappe.db.get_value(
+            "Address", si.company_address, "gstin"
+        )
+
+    if not is_indian_registered_company(si):
+        si.taxes_and_charges = None
+        si.set("taxes", [])
+        return
+
+    if not si.company_gstin:
+        frappe.throw("Company GSTIN is missing.")
+
+    details = get_gst_details(
+        si.as_dict(),
+        si.doctype,
+        si.company,
+        update_place_of_supply=True,
+    )
+
+    if "taxes" not in details:
+        frappe.throw("Unable to resolve applicable GST template.")
+
+    si.update(details)
+
+    if not si.taxes_and_charges:
+        return
+
+    si.tax_category = frappe.db.get_value(
+        "Sales Taxes and Charges Template",
+        si.taxes_and_charges,
+        "tax_category",
+    )
+
+    for item in si.items:
+        args = frappe._dict({
+            "doctype": si.doctype,
+            "item_code": item.item_code,
+            "company": si.company,
+            "customer": si.customer,
+            "tax_category": si.tax_category,
+            "posting_date": si.posting_date,
+            "transaction_date": si.posting_date,
+            "qty": item.qty,
+            "uom": item.uom,
+            "warehouse": item.warehouse,
+            "conversion_rate": si.conversion_rate or 1,
+            "currency": si.currency,
+            "price_list": si.selling_price_list,
+            "price_list_currency": si.price_list_currency or si.currency,
+            "plc_conversion_rate": si.plc_conversion_rate or 1,
+        })
+
+        result = get_item_details(args)
+
+        if not result.get("item_tax_template") or not result.get("item_tax_rate"):
+            frappe.throw("Missing Item Tax Template for " + item.item_code)
+
+        item.item_tax_template = result.get("item_tax_template")
+        item.item_tax_rate = result.get("item_tax_rate")
 
 
 def invoice_total(si) -> float:
@@ -382,6 +458,7 @@ def bill_source(
 		drafts[company] = build_invoice(source, company, clines, discounts=discs)
 	total = sum(invoice_total(si) for si in drafts.values())
 	change_due = payment_service.validate_payment_cover(payments, total, allow_credit)
+	payment_service.validate_company_payment_limits(payments, {c: invoice_total(si) for c, si in drafts.items()})
 	payment_service.validate_mode_accounts(payments, list(drafts))
 	session = payment_service.resolve_session(source, payments)
 
