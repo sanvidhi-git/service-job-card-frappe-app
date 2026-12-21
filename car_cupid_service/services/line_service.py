@@ -138,6 +138,7 @@ def get_line_defaults(item_code: str, company: str | None = None, customer: str 
 			"disabled",
 			"is_sales_item",
 			"has_variants",
+			"custom_mrp"
 		],
 		as_dict=True,
 	)
@@ -151,6 +152,7 @@ def get_line_defaults(item_code: str, company: str | None = None, customer: str 
 	return {
 		"item_code": item_code,
 		"item_name": item.item_name,
+		"mrp": flt(item.custom_mrp),
 		"item_type": default_item_type(item),
 		"is_stock_item": cint(item.is_stock_item),
 		"company": company,

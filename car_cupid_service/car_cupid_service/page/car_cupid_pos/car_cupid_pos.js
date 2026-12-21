@@ -445,6 +445,10 @@ class CarCupidPOS {
 								<div class="ctrls">
 									<span class="ccp-step"><button data-act="minus" aria-label="${__("Less")}">−</button><input data-f="qty" value="${flt(r.qty)}" inputmode="decimal" aria-label="${__("Quantity")}"><button data-act="plus" aria-label="${__("More")}">+</button></span>
 									<input class="ccp-mini disc" data-f="discount_percentage" value="${flt(r.discount_percentage) || ""}" placeholder="${__("Disc %")}" inputmode="decimal" aria-label="${__("Discount %")}">
+									<input class="ccp-mini" data-f="price_list_rate" value="${flt(r.price_list_rate)}" placeholder="${__("Rate")}" inputmode="decimal" aria-label="${__("Rate")}">
+									<div class="ccp-sub">
+									${this.esc(r.item_code)} · MRP: ${this.money(r.mrp)} · Rate: ${this.money(r.price_list_rate)} / ${this.esc(r.uom || "")}
+									</div>
 									<select class="ccp-mini" data-f="sales_person" aria-label="${__("Salesperson")}">${sp_opts(r.sales_person)}</select>
 									${this.boot.allow_company_override ? `<select class="ccp-mini" data-f="company" aria-label="${__("Company")}">${co_opts(r.company)}</select>` : ""}
 									<button class="ccp-btn sm ghost danger" data-act="remove">${__("Remove")}</button>
