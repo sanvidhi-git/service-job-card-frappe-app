@@ -163,6 +163,11 @@ def build_invoice(
             "cc_item_type": row.item_type,
             "cc_source_row": row.name,
             "cc_incentive_rate": flt(row.get("sales_incentive_rate")),
+            "item_tax_template": frappe.db.get_value(
+                "Item",
+                row.item_code,
+                "item_tax_template"
+            ),
         }
         if line["warehouse"]:
             item["warehouse"] = line["warehouse"]
