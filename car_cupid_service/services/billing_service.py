@@ -163,11 +163,6 @@ def build_invoice(
             "cc_item_type": row.item_type,
             "cc_source_row": row.name,
             "cc_incentive_rate": flt(row.get("sales_incentive_rate")),
-            "item_tax_template": frappe.db.get_value(
-                "Item",
-                row.item_code,
-                "item_tax_template"
-            ),
         }
         if line["warehouse"]:
             item["warehouse"] = line["warehouse"]
@@ -178,6 +173,8 @@ def build_invoice(
     for member in _sales_team(lines):
         si.append("sales_team", member)
 
+    # also picks each row's item_tax_template from the Item / Item Group "Taxes" table, matching
+    # company, tax category and validity; Item itself has no item_tax_template column
     si.set_missing_values()
     # set_missing_values may refetch prices; the counter price is authoritative
     by_row = {line["row"].name: line["row"] for line in lines}
@@ -198,7 +195,7 @@ def build_invoice(
         reasons = "; ".join(filter(None, (d.reason for d in discounts)))
         if reasons:
             si.remarks = f"{si.remarks}\n{_('Bill discount')}: {reasons}"
-            si.calculate_taxes_and_totals()
+    si.calculate_taxes_and_totals()
 
     if (
         frappe.local.site == "carcupid.sanvidhierp.in"
